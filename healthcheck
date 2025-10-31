@@ -1,0 +1,49 @@
+#!/bin/bash
+# File: system-doctor.sh
+# Description: Real system diagnostics and fixes
+
+echo "🩺 SYSTEM DOCTOR IN - CHECKING VITALS..."
+
+# Check disk space
+echo "📊 DISK SPACE:"
+df -h / | awk 'NR==2 {printf "Used: %s/%s (%s)\n", $3, $2, $5}'
+
+# Check memory
+echo "🧠 MEMORY USAGE:"
+free -h | awk 'NR==2 {printf "Used: %s/%s\n", $3, $2}'
+
+# Check for failed services
+echo "🔧 SERVICES CHECK:"
+if systemctl list-units --failed 2>/dev/null | grep -q failed; then
+    echo "❌ Failed services detected:"
+    systemctl list-units --failed
+    read -p "Attempt to restart failed services? (y/N): " fix_it
+    if [[ "$fix_it" =~ ^[Yy]$ ]]; then
+        sudo systemctl reset-failed
+        echo "✅ Services reset"
+    fi
+else
+    echo "✅ All services running normally"
+fi
+
+# Clean package cache
+echo "🧹 PACKAGE CLEANUP:"
+if command -v apt &> /dev/null; then
+    sudo apt autoremove -y
+    sudo apt autoclean
+elif command -v dnf &> /dev/null; then
+    sudo dnf autoremove -y
+    sudo dnf clean all
+fi
+
+# Update system
+read -p "📦 Update system packages? (y/N): " update
+if [[ "$update" =~ ^[Yy]$ ]]; then
+    if command -v apt &> /dev/null; then
+        sudo apt update && sudo apt upgrade -y
+    elif command -v dnf &> /dev/null; then
+        sudo dnf upgrade -y
+    fi
+fi
+
+echo "💪 SYSTEM HEALTH CHECK COMPLETE!"

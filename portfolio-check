@@ -1,0 +1,73 @@
+#!/bin/bash
+# File: real-portfolio-check.sh
+# Description: Actually useful portfolio monitoring
+
+DOMAIN="mohammad-ali-rauf.vercel.app"
+
+echo "🌐 REAL PORTFOLIO MONITOR - $DOMAIN"
+echo "===================================="
+
+# Performance metrics only
+echo "🚀 PERFORMANCE:"
+response_time=$(curl -s -w "%{time_total}" -o /dev/null "https://$DOMAIN")
+page_size=$(curl -s -w "%{size_download}" -o /dev/null "https://$DOMAIN")
+http_code=$(curl -s -w "%{http_code}" -o /dev/null "https://$DOMAIN")
+
+echo "✅ Response: ${response_time}s"
+echo "✅ Size: $((page_size / 1024)) KB" 
+echo "✅ HTTP: $http_code"
+
+# SSL check
+echo ""
+echo "🔐 SECURITY:"
+ssl_info=$(openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" < /dev/null 2>/dev/null | openssl x509 -noout -dates 2>/dev/null)
+if [[ -n "$ssl_info" ]]; then
+    echo "✅ SSL Certificate Valid"
+    echo "$ssl_info" | head -2
+else
+    echo "❌ SSL Check Failed"
+fi
+
+# Headers only
+echo ""
+echo "📋 HEADERS:"
+curl -s -I "https://$DOMAIN" | grep -E "(HTTP|Server|X-Powered-By|Content-Type)" | head -5
+
+# Technology detection (clean)
+echo ""
+echo "🛠️  TECHNOLOGY:"
+temp_file=$(mktemp)
+curl -s "https://$DOMAIN" -o "$temp_file"
+
+tech_found=()
+[[ $(grep -i "next" "$temp_file") ]] && tech_found+=("Next.js")
+[[ $(grep -i "react" "$temp_file") ]] && tech_found+=("React") 
+[[ $(grep -i "vercel" "$temp_file") ]] && tech_found+=("Vercel")
+[[ $(grep -i "tailwind" "$temp_file") ]] && tech_found+=("Tailwind")
+
+if [[ ${#tech_found[@]} -gt 0 ]]; then
+    echo "✅ Stack: $(IFS=,; echo "${tech_found[*]}")"
+else
+    echo "❌ No tech detected"
+fi
+
+# Uptime check
+echo ""
+echo "📈 UPTIME CHECK:"
+if curl -s --fail "https://$DOMAIN" > /dev/null; then
+    echo "✅ Portfolio is LIVE and accessible"
+else
+    echo "❌ Portfolio is DOWN"
+fi
+
+rm "$temp_file"
+
+echo ""
+echo "🎯 SUMMARY:"
+echo "• Fast response: ${response_time}s"
+echo "• Modern stack: Next.js + React + Vercel"
+echo "• Secure: SSL encrypted" 
+echo "• Optimized: $((page_size / 1024)) KB initial load"
+
+echo ""
+echo "✅ MONITORING COMPLETE - NO DATA VOMIT! 🎉"

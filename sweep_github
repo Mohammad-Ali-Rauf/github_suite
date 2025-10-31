@@ -1,0 +1,159 @@
+#!/bin/bash
+
+# github_auto_curator.sh - The Over-Engineered Solution
+
+# Configuration
+CURRENT_YEAR=$(date +%Y)
+CURRENT_TIMESTAMP=$(date +%s)
+
+# Main scoring function
+calculate_repo_score() {
+    local name="$1"
+    local is_fork="$2"
+    local updated_at="$3"
+    local created_at="$4"
+    local stars="$5"
+    local forks="$6"
+    local description="$7"
+    local language="$8"
+    
+    local score=0
+    local reason=""
+    
+    echo "🔍 Analyzing: $name" >&2
+    
+    # 1. FORK STATUS (Base penalty for forks)
+    if [ "$is_fork" = "true" ]; then
+        score=$((score - 25))
+        reason="$reason [Fork:-25]"
+    else
+        score=$((score + 15))
+        reason="$reason [Original:+15]"
+    fi
+    
+    # 2. RECENCY SCORE (Most important - recent activity = relevant)
+    local update_ts=$(date -d "$updated_at" +%s 2>/dev/null || date +%s)
+    local days_since_update=$(( (CURRENT_TIMESTAMP - update_ts) / 86400 ))
+    
+    if [ $days_since_update -lt 30 ]; then
+        score=$((score + 30))
+        reason="$reason [Updated<30d:+30]"
+    elif [ $days_since_update -lt 90 ]; then
+        score=$((score + 20))
+        reason="$reason [Updated<90d:+20]"
+    elif [ $days_since_update -lt 365 ]; then
+        score=$((score + 10))
+        reason="$reason [Updated<1y:+10]"
+    elif [ $days_since_update -lt 730 ]; then
+        score=$((score - 10))
+        reason="$reason [Updated>2y:-10]"
+    else
+        score=$((score - 25))
+        reason="$reason [Updated>2y:-25]"
+    fi
+    
+    # 3. POPULARITY (Stars and forks)
+    if [ "$stars" -gt 10 ]; then
+        score=$((score + 40))
+        reason="$reason [Stars>10:+40]"
+    elif [ "$stars" -gt 5 ]; then
+        score=$((score + 25))
+        reason="$reason [Stars>5:+25]"
+    elif [ "$stars" -gt 0 ]; then
+        score=$((score + 10))
+        reason="$reason [HasStars:+10]"
+    fi
+    
+    if [ "$forks" -gt 5 ]; then
+        score=$((score + 20))
+        reason="$reason [Forks>5:+20]"
+    elif [ "$forks" -gt 0 ]; then
+        score=$((score + 5))
+        reason="$reason [HasForks:+5]"
+    fi
+    
+    # 4. REPO NAME ANALYSIS
+    local lower_name=$(echo "$name" | tr '[:upper:]' '[:lower:]')
+    
+    # Penalize learning/template names
+    if [[ "$lower_name" =~ (test|demo|tutorial|example|practice|sample|hello|bootcamp|learning) ]]; then
+        score=$((score - 15))
+        reason="$reason [LearningRepo:-15]"
+    fi
+    
+    # Bonus for professional-sounding names
+    if [[ "$lower_name" =~ (app|api|tool|cli|dashboard|platform|system|engine) ]]; then
+        score=$((score + 10))
+        reason="$reason [ProName:+10]"
+    fi
+    
+    # 5. DESCRIPTION QUALITY
+    if [ -n "$description" ] && [ "${#description}" -gt 20 ]; then
+        score=$((score + 15))
+        reason="$reason [GoodDesc:+15]"
+    elif [ -n "$description" ]; then
+        score=$((score + 5))
+        reason="$reason [HasDesc:+5]"
+    else
+        score=$((score - 10))
+        reason="$reason [NoDesc:-10]"
+    fi
+    
+    # 6. LANGUAGE BONUS (Weight modern/popular languages)
+    case "$language" in
+        "JavaScript"|"TypeScript"|"Python"|"Go"|"Rust"|"Java"|"C++")
+            score=$((score + 5))
+            reason="$reason [PopularLang:+5]"
+            ;;
+        "Shell"|"HTML"|"CSS")
+            score=$((score - 5))
+            reason="$reason [ScriptLang:-5]"
+            ;;
+    esac
+    
+    # 7. AGE FACTOR (Slight bonus for maturity, but not too old)
+    local created_year=$(echo "$created_at" | cut -d'-' -f1)
+    local age=$((CURRENT_YEAR - created_year))
+    
+    if [ $age -eq 1 ] || [ $age -eq 2 ]; then
+        score=$((score + 5))
+        reason="$reason [Mature:+5]"
+    elif [ $age -gt 3 ]; then
+        score=$((score - 5))
+        reason="$reason [Ancient:-5]"
+    fi
+    
+    echo "$score|$reason"
+}
+
+# Get enhanced repo data with all needed fields
+echo "📡 Fetching enhanced repository data..."
+gh repo list --limit 243 --json name,isFork,updatedAt,createdAt,stargazerCount,forkCount,description,primaryLanguage,url > enhanced_repos.json
+
+# Process and score all repos
+echo "🧮 Calculating scores for all repositories..."
+jq -r '.[] | "\(.name)|\(.isFork)|\(.updatedAt)|\(.createdAt)|\(.stargazerCount)|\(.forkCount)|\(.description)//EMPTY|\(.primaryLanguage.name)//NOLANG|\(.url)"' enhanced_repos.json | while IFS='|' read -r name is_fork updated_at created_at stars forks desc lang url; do
+    result=$(calculate_repo_score "$name" "$is_fork" "$updated_at" "$created_at" "$stars" "$forks" "$desc" "$lang")
+    score=$(echo "$result" | cut -d'|' -f1)
+    reason=$(echo "$result" | cut -d'|' -f2)
+    echo "$score|$name|$is_fork|$updated_at|$stars|$forks|$reason"
+done > scored_repos.txt
+
+# Sort by score and show results
+echo ""
+echo "🏆 TOP REPOS (Pin these!)"
+echo "=========================="
+sort -t'|' -k1,1nr scored_repos.txt | head -10 | while IFS='|' read -r score name is_fork updated_at stars forks reason; do
+    printf "Score: %3d | %-30s | Stars: %2d | Updated: %.10s\n" "$score" "$name" "$stars" "$updated_at"
+    echo "       Reasons:$reason"
+    echo ""
+done
+
+echo ""
+echo "📦 ARCHIVE CANDIDATES (Lowest scores)"
+echo "====================================="
+sort -t'|' -k1,1n scored_repos.txt | head -10 | while IFS='|' read -r score name is_fork updated_at stars forks reason; do
+    printf "Score: %3d | %-30s | Stars: %2d | Updated: %.10s\n" "$score" "$name" "$stars" "$updated_at"
+    echo "       Reasons:$reason"
+    echo ""
+done

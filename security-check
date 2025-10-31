@@ -1,0 +1,132 @@
+#!/bin/bash
+# File: security-boss.sh
+# Description: Finds security issues and lets you FIX them immediately
+
+echo "🦸 SECURITY BOSS - FIND & FIX MODE"
+echo "==================================="
+
+issues_found=0
+fixed_count=0
+
+# Function to display cool progress
+show_progress() {
+    echo -n "🔍 Scanning"
+    for i in {1..3}; do
+        echo -n "."
+        sleep 0.3
+    done
+    echo ""
+}
+
+# Function to ask if user wants to fix
+ask_to_fix() {
+    local issue="$1"
+    local fix_command="$2"
+    
+    echo ""
+    echo "🚨 ISSUE: $issue"
+    read -p "🛠️  Fix this now? (y/N): " fix_it
+    
+    if [[ "$fix_it" =~ ^[Yy]$ ]]; then
+        echo "🔧 Applying fix..."
+        eval "$fix_command"
+        if [[ $? -eq 0 ]]; then
+            echo "✅ FIXED!"
+            ((fixed_count++))
+        else
+            echo "❌ Fix failed!"
+        fi
+    else
+        echo "⚠️  Skipping..."
+    fi
+    ((issues_found++))
+}
+
+clear
+echo "🦸 INITIATING SECURITY BOSS PROTOCOL..."
+show_progress
+
+# CHECK 1: Firewall
+echo ""
+echo "1. 🛡️  CHECKING FIREWALL..."
+if ! command -v ufw &> /dev/null; then
+    ask_to_fix "No firewall installed" "sudo apt update && sudo apt install ufw -y && sudo ufw enable"
+else
+    if sudo ufw status | grep -q "inactive"; then
+        ask_to_fix "Firewall is INACTIVE" "sudo ufw enable"
+    else
+        echo "✅ Firewall: ACTIVE"
+    fi
+fi
+
+# CHECK 2: SSH Config
+echo ""
+echo "2. 🔐 CHECKING SSH SECURITY..."
+if [[ ! -f "$HOME/.ssh/config" ]]; then
+    ask_to_fix "No SSH config file" "mkdir -p ~/.ssh && cat > ~/.ssh/config << 'EOF'
+Host *
+    Port 22
+    Protocol 2
+    ServerAliveInterval 60
+    TCPKeepAlive yes
+EOF
+chmod 600 ~/.ssh/config"
+else
+    echo "✅ SSH config: EXISTS"
+fi
+
+# CHECK 3: Dangerous Permissions
+echo ""
+echo "3. 📁 CHECKING FILE PERMISSIONS..."
+dangerous_files=$(find /home -type f -perm -o+w -ls 2>/dev/null | wc -l)
+if [[ $dangerous_files -gt 0 ]]; then
+    ask_to_fix "$dangerous_files world-writable files found" "find /home -type f -perm -o+w -exec chmod o-w {} \; 2>/dev/null"
+else
+    echo "✅ File permissions: SECURE"
+fi
+
+# CHECK 4: Suspicious Processes
+echo ""
+echo "4. 👀 CHECKING SUSPICIOUS PROCESSES..."
+high_cpu=$(ps aux | awk '$3 > 50.0 {print $11, $3}' | head -5)
+if [[ -n "$high_cpu" ]]; then
+    echo "🚨 High CPU processes:"
+    echo "$high_cpu"
+    read -p "🛑 Kill any process? (enter PID or 'no'): " kill_pid
+    if [[ "$kill_pid" =~ ^[0-9]+$ ]]; then
+        kill "$kill_pid" 2>/dev/null && echo "✅ Process $kill_pid terminated" || echo "❌ Failed to kill process"
+        ((fixed_count++))
+    fi
+else
+    echo "✅ Processes: NORMAL"
+fi
+
+# CHECK 5: Open Ports
+echo ""
+echo "5. 🌐 CHECKING OPEN PORTS..."
+echo "Current open ports:"
+ss -tuln | grep LISTEN | head -10
+
+read -p "🔒 Block any port? (enter port number or 'no'): " block_port
+if [[ "$block_port" =~ ^[0-9]+$ ]]; then
+    sudo ufw deny "$block_port" && echo "✅ Port $block_port blocked" || echo "❌ Failed to block port"
+    ((fixed_count++))
+fi
+
+# SUMMARY
+echo ""
+echo "🎯 SECURITY BOSS SUMMARY:"
+echo "========================="
+echo "🔍 Issues found: $issues_found"
+echo "🔧 Issues fixed: $fixed_count"
+
+if [[ $issues_found -eq 0 ]]; then
+    echo "💪 YOUR SYSTEM IS SECURE AS FORT KNOX! 🏰"
+elif [[ $fixed_count -eq $issues_found ]]; then
+    echo "🎉 ALL ISSUES FIXED! YOU'RE THE SECURITY BOSS! 👑"
+else
+    echo "⚠️  Some issues remain. Stay vigilant! 🛡️"
+fi
+
+echo ""
+echo "💡 TIP: Run me weekly to keep your system secure!"
